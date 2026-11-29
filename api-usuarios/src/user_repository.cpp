@@ -76,8 +76,13 @@ std::optional<std::uint64_t> UserRepository::findEmailOffset(const std::string& 
 
 std::optional<UserRecord> UserRepository::create(const std::string& rawEmail, const std::string& name,
                                                  const std::string& password) {
-    std::lock_guard<std::mutex> lock(mutex_);
     const std::string email = normalizeEmail(rawEmail);
+    // PBKDF2 es lo más caro de un registro (decenas de ms). Se calcula ANTES de tomar el lock para no
+    // bloquear lecturas y otros registros mientras tanto; si el correo resulta duplicado se descarta.
+    const Salt salt = PasswordHasher::randomSalt();
+    const Hash hash = PasswordHasher::derive(password, salt);
+
+    std::lock_guard<std::mutex> lock(mutex_);
 
     std::uint64_t key = emailKey(email);
     while (auto offset = emailIndex_.find(key)) {
@@ -94,8 +99,8 @@ std::optional<UserRecord> UserRepository::create(const std::string& rawEmail, co
     record.quotaBytes = quotaBytes_;
     UserRecord::assign(record.email, email);
     UserRecord::assign(record.name, name);
-    record.salt = PasswordHasher::randomSalt();
-    record.hash = PasswordHasher::derive(password, record.salt);
+    record.salt = salt;
+    record.hash = hash;
 
     const std::uint64_t offset = offsetOf(record.id);
     writeRecord(offset, record);
@@ -133,6 +138,12 @@ std::optional<UserRecord> UserRepository::authenticate(const std::string& email,
 
 std::optional<UserRecord> UserRepository::updateProfile(std::uint64_t id, const std::optional<std::string>& name,
                                                         const std::optional<std::string>& password) {
+    Salt salt{};
+    Hash hash{};
+    if (password) {  // mismo criterio: la derivación costosa ocurre fuera del lock
+        salt = PasswordHasher::randomSalt();
+        hash = PasswordHasher::derive(*password, salt);
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     const auto offset = idIndex_.find(id);
     if (!offset) return std::nullopt;
@@ -140,8 +151,8 @@ std::optional<UserRecord> UserRepository::updateProfile(std::uint64_t id, const 
     if (record.deleted) return std::nullopt;
     if (name) UserRecord::assign(record.name, *name);
     if (password) {
-        record.salt = PasswordHasher::randomSalt();
-        record.hash = PasswordHasher::derive(*password, record.salt);
+        record.salt = salt;
+        record.hash = hash;
     }
     writeRecord(*offset, record);
     return record;
