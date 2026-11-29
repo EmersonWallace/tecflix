@@ -16,7 +16,7 @@ int main() {
     tecflix::common::Telemetry telemetry("api-usuarios", envOr("OTEL_EXPORTER_OTLP_ENDPOINT", ""));
     tecflix::users::UserRepository repository(envOr("DATA_DIR", "./data"), quota, &telemetry, indexCache);
     tecflix::common::TokenSigner signer(envOr("TOKEN_SECRET", "dev-secret-change-me"), std::chrono::hours(12));
-    tecflix::common::InstrumentedServer server(telemetry);
+    tecflix::common::InstrumentedServer server(telemetry, std::stoul(envOr("HTTP_THREADS", "64")));
     tecflix::users::UsersRoutes routes(repository, signer);  // debe vivir mientras el servidor atiende
     routes.install(server);
 

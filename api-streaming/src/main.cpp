@@ -17,7 +17,7 @@ int main() {
     AccessGuard guard(envOr("METADATA_URL", "http://localhost:8082"), std::chrono::seconds(ttl), telemetry);
     Transcoder transcoder(mediaRoot, &telemetry);
     TranscodeLimiter limiter(std::stoul(envOr("MAX_TRANSCODES", "2")), std::stoul(envOr("MAX_TRANSCODE_QUEUE", "4")));
-    tecflix::common::InstrumentedServer server(telemetry);
+    tecflix::common::InstrumentedServer server(telemetry, std::stoul(envOr("HTTP_THREADS", "64")));
     StreamingRoutes routes(transcoder, guard, limiter, signer, mediaRoot, telemetry);  // debe vivir mientras el servidor atiende
     routes.install(server);
 

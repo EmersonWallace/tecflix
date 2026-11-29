@@ -27,7 +27,7 @@ int main() {
     tecflix::common::Telemetry telemetry("api-metadata", envOr("OTEL_EXPORTER_OTLP_ENDPOINT", ""));
     tecflix::common::TokenSigner signer(envOr("TOKEN_SECRET", "dev-secret-change-me"), std::chrono::hours(12));
     auto repository = makeRepository();
-    tecflix::common::InstrumentedServer server(telemetry);
+    tecflix::common::InstrumentedServer server(telemetry, std::stoul(envOr("HTTP_THREADS", "64")));
     MetadataRoutes routes(*repository, signer);  // debe vivir mientras el servidor atiende
     routes.install(server);
 

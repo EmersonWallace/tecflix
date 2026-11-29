@@ -18,7 +18,10 @@ public:
     using StreamHandler =
         std::function<void(const httplib::Request&, httplib::Response&, const httplib::ContentReader&)>;
 
-    explicit InstrumentedServer(Telemetry& telemetry) : telemetry_(telemetry) {
+    /// workerThreads: tamaño del pool de hilos. httplib usa por defecto max(8, núcleos-1) y cada conexión
+    /// keep-alive ocupa un hilo mientras dura, así que con pocos hilos las conexiones nuevas esperan en cola.
+    explicit InstrumentedServer(Telemetry& telemetry, std::size_t workerThreads = 64) : telemetry_(telemetry) {
+        server_.new_task_queue = [workerThreads] { return new httplib::ThreadPool(workerThreads); };
         server_.set_default_headers({
             {"Access-Control-Allow-Origin", "*"},
             {"Access-Control-Allow-Headers", "Authorization, Content-Type, Range, traceparent"},
