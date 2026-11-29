@@ -21,11 +21,18 @@ std::fstream openDataFile(const std::string& path) {
 
 UserRepository::UserRepository(const std::string& directory, std::uint64_t quotaBytes, common::MetricSink* sink,
                                std::size_t indexCacheCapacity)
-    : data_((std::filesystem::create_directories(directory), openDataFile(directory + "/users.dat"))),
+    : fileLock_((std::filesystem::create_directories(directory), directory + "/users.lock")),
+      data_(openDataFile(directory + "/users.dat")),
       idIndex_(directory + "/users.id.idx", indexCacheCapacity, sink),
       emailIndex_(directory + "/users.email.idx", indexCacheCapacity, sink),
       quotaBytes_(quotaBytes),
       sink_(sink != nullptr ? sink : &nullSink_) {}
+
+UserRepository::Section::Section(UserRepository& repository, FileLock::Mode mode)
+    : mutex_(repository.mutex_), file_(repository.fileLock_.acquire(mode)) {
+    repository.idIndex_.refresh();
+    repository.emailIndex_.refresh();
+}
 
 std::string UserRepository::normalizeEmail(const std::string& email) {
     std::string out = email;
@@ -82,7 +89,7 @@ std::optional<UserRecord> UserRepository::create(const std::string& rawEmail, co
     const Salt salt = PasswordHasher::randomSalt();
     const Hash hash = PasswordHasher::derive(password, salt);
 
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
 
     std::uint64_t key = emailKey(email);
     while (auto offset = emailIndex_.find(key)) {
@@ -110,7 +117,7 @@ std::optional<UserRecord> UserRepository::create(const std::string& rawEmail, co
 }
 
 std::optional<UserRecord> UserRepository::findById(std::uint64_t id) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Shared);
     const auto offset = idIndex_.find(id);
     if (!offset) return std::nullopt;
     UserRecord record = readRecord(*offset);
@@ -119,7 +126,7 @@ std::optional<UserRecord> UserRepository::findById(std::uint64_t id) {
 }
 
 std::optional<UserRecord> UserRepository::findByEmail(const std::string& rawEmail) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Shared);
     const auto offset = findEmailOffset(normalizeEmail(rawEmail));
     if (!offset) return std::nullopt;
     return readRecord(*offset);
@@ -144,7 +151,7 @@ std::optional<UserRecord> UserRepository::updateProfile(std::uint64_t id, const 
         salt = PasswordHasher::randomSalt();
         hash = PasswordHasher::derive(*password, salt);
     }
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return std::nullopt;
     UserRecord record = readRecord(*offset);
@@ -159,7 +166,7 @@ std::optional<UserRecord> UserRepository::updateProfile(std::uint64_t id, const 
 }
 
 bool UserRepository::remove(std::uint64_t id) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return false;
     UserRecord record = readRecord(*offset);
@@ -170,7 +177,7 @@ bool UserRepository::remove(std::uint64_t id) {
 }
 
 std::optional<bool> UserRepository::reserveStorage(std::uint64_t id, std::uint64_t bytes) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return std::nullopt;
     UserRecord record = readRecord(*offset);
@@ -182,7 +189,7 @@ std::optional<bool> UserRepository::reserveStorage(std::uint64_t id, std::uint64
 }
 
 bool UserRepository::releaseStorage(std::uint64_t id, std::uint64_t bytes) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return false;
     UserRecord record = readRecord(*offset);

@@ -16,6 +16,7 @@ PageFile::PageFile(const std::string& path, std::size_t cacheCapacity, common::M
     if (!exists) {
         std::ofstream create(path, std::ios::binary | std::ios::trunc);  // crea el archivo vacío
     }
+    file_.rdbuf()->pubsetbuf(nullptr, 0);  // sin búfer propio: cada lectura ve lo que otras instancias escribieron
     file_.open(path, std::ios::in | std::ios::out | std::ios::binary);
     if (!file_) throw std::runtime_error("no se pudo abrir el índice: " + path);
 
@@ -81,6 +82,24 @@ void PageFile::write(PageId id, const Node& node) {
     file_.write(reinterpret_cast<const char*>(&node), sizeof(node));
     file_.flush();
     remember(id, node);
+}
+
+void PageFile::refresh() {
+    Header onDisk{};
+    file_.clear();
+    file_.seekg(0);
+    file_.read(reinterpret_cast<char*>(&onDisk), sizeof(onDisk));
+    if (!file_) throw std::runtime_error("error leyendo el encabezado del índice");
+    if (onDisk.generation != header_.generation || onDisk.pageCount != header_.pageCount) {
+        header_ = onDisk;
+        cache_.clear();
+        lru_.clear();
+    }
+}
+
+void PageFile::commit() {
+    ++header_.generation;
+    flushHeader();
 }
 
 PageId PageFile::allocate() {

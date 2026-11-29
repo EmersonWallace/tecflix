@@ -19,6 +19,9 @@ public:
     void upsert(std::uint64_t key, std::uint64_t value);
 
     std::uint64_t size() const { return pages_.entries(); }
+
+    /// Sincroniza con el disco antes de operar cuando varias instancias comparten el archivo.
+    void refresh() { pages_.refresh(); }
     const PageFile& pages() const { return pages_; }
 
 private:

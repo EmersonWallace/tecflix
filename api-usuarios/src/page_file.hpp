@@ -20,6 +20,12 @@ public:
     void write(PageId id, const Node& node);
     PageId allocate();
 
+    /// Relee el encabezado del disco. Si otra instancia modificó el archivo (cambió la generación),
+    /// la caché de páginas deja de ser válida y se descarta. Debe llamarse con el candado de archivo tomado.
+    void refresh();
+    /// Marca la operación como terminada: incrementa la generación y publica el encabezado.
+    void commit();
+
     PageId root() const { return header_.root; }
     void setRoot(PageId id);
     std::uint64_t entries() const { return header_.entries; }
@@ -34,7 +40,8 @@ private:
         std::uint64_t root;
         std::uint64_t pageCount;
         std::uint64_t entries;
-        std::uint8_t padding[kPageSize - 32];
+        std::uint64_t generation;
+        std::uint8_t padding[kPageSize - 40];
     };
     static_assert(sizeof(Header) == kPageSize);
 
