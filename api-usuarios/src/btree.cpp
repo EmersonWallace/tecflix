@@ -28,7 +28,6 @@ void BTree::upsert(std::uint64_t key, std::uint64_t value) {
         if (i < node.count && node.keys[i] == key) {
             node.values[i] = value;
             pages_.write(id, node);
-            pages_.sync();
             return;
         }
         if (node.leaf) break;
@@ -58,7 +57,6 @@ void BTree::upsert(std::uint64_t key, std::uint64_t value) {
     }
     insertNonFull(rootId, root, key, value);
     pages_.setEntries(pages_.entries() + 1);
-    pages_.sync();  // un único flush por operación
 }
 
 void BTree::splitChild(PageId parentId, Node& parent, int index) {

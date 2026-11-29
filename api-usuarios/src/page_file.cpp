@@ -30,27 +30,7 @@ PageFile::PageFile(const std::string& path, std::size_t cacheCapacity, common::M
         header_.root = kNoPage;
         header_.pageCount = 1;
         header_.entries = 0;
-        headerDirty_ = true;
-        sync();
-    }
-}
-
-PageFile::~PageFile() {
-    try {
-        sync();
-    } catch (...) {
-        // un destructor no debe lanzar excepciones
-    }
-}
-
-void PageFile::sync() {
-    if (headerDirty_) {
         flushHeader();
-        headerDirty_ = false;
-        streamDirty_ = false;
-    } else if (streamDirty_) {
-        file_.flush();
-        streamDirty_ = false;
     }
 }
 
@@ -99,24 +79,24 @@ Node PageFile::read(PageId id) {
 void PageFile::write(PageId id, const Node& node) {
     file_.seekp(static_cast<std::streamoff>(id * kPageSize));
     file_.write(reinterpret_cast<const char*>(&node), sizeof(node));
-    streamDirty_ = true;
+    file_.flush();
     remember(id, node);
 }
 
 PageId PageFile::allocate() {
     const PageId id = header_.pageCount++;
-    headerDirty_ = true;
+    flushHeader();
     return id;
 }
 
 void PageFile::setRoot(PageId id) {
     header_.root = id;
-    headerDirty_ = true;
+    flushHeader();
 }
 
 void PageFile::setEntries(std::uint64_t entries) {
     header_.entries = entries;
-    headerDirty_ = true;
+    flushHeader();
 }
 
 }  // namespace tecflix::users
