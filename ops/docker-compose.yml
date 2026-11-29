@@ -1,0 +1,31 @@
+# Infraestructura de apoyo para desarrollo. Los APIs C++ se ejecutan en el host (puertos 8081-8083).
+#
+# Dashboard de OpenTelemetry (Aspire): UI en http://localhost:18888
+#   Los APIs exportan por OTLP/HTTP:  OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+# Prometheus (http://localhost:9090) además scrapea /metrics de cada API.
+services:
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:9.0
+    ports:
+      - "18888:18888"   # interfaz web
+      - "4317:18889"    # OTLP/gRPC
+      - "4318:18890"    # OTLP/HTTP (el que usan los APIs)
+    environment:
+      DASHBOARD__FRONTEND__AUTHMODE: Unsecured
+      DASHBOARD__OTLP__AUTHMODE: Unsecured
+      DASHBOARD__OTLP__HTTP__ENDPOINTURL: http://0.0.0.0:18890
+  mongo:
+    image: mongo:7
+    ports: ["27017:27017"]
+    volumes: ["mongo-data:/data/db"]
+  prometheus:
+    image: prom/prometheus:latest
+    ports: ["9090:9090"]
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  grafana:
+    image: grafana/grafana:latest
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+volumes:
+  mongo-data:

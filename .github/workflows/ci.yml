@@ -1,0 +1,136 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+env:
+  CPP_DEPS: cmake libssl-dev libprotobuf-dev protobuf-compiler libcurl4-openssl-dev nlohmann-json3-dev libmongoc-dev libbson-dev ffmpeg gcovr
+
+jobs:
+  cpp:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api-usuarios, api-metadata, api-streaming]
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+    env:
+      MONGO_URI: mongodb://localhost:27017
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias del sistema
+        run: sudo apt-get update && sudo apt-get install -y $CPP_DEPS
+
+      # OpenTelemetry y mongocxx tardan en compilar: se construyen una vez y se guardan en caché.
+      - name: Preparar directorios de caché
+        run: sudo mkdir -p /opt/otel /opt/mongocxx && sudo chown -R "$USER" /opt/otel /opt/mongocxx
+      - name: Caché de opentelemetry-cpp
+        id: otel
+        uses: actions/cache@v4
+        with:
+          path: /opt/otel
+          key: otel-${{ hashFiles('scripts/install-otel.sh') }}
+      - name: Compilar opentelemetry-cpp
+        if: steps.otel.outputs.cache-hit != 'true'
+        run: ./scripts/install-otel.sh
+      - name: Caché de mongocxx
+        id: mongocxx
+        uses: actions/cache@v4
+        with:
+          path: /opt/mongocxx
+          key: mongocxx-${{ hashFiles('scripts/install-mongocxx.sh') }}
+      - name: Compilar mongocxx
+        if: steps.mongocxx.outputs.cache-hit != 'true' && matrix.service == 'api-metadata'
+        run: ./scripts/install-mongocxx.sh
+
+      - name: Opciones de CMake
+        run: |
+          FLAGS="-DCMAKE_PREFIX_PATH=/opt/otel;/opt/mongocxx"
+          if [ "${{ matrix.service }}" = "api-metadata" ]; then FLAGS="$FLAGS -DTECFLIX_WITH_MONGO=ON"; fi
+          echo "CMAKE_FLAGS=$FLAGS" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/opt/mongocxx/lib" >> "$GITHUB_ENV"
+      - name: Compilar con cobertura
+        run: |
+          cmake -S ${{ matrix.service }} -B ${{ matrix.service }}/build -DCMAKE_BUILD_TYPE=Debug -DTECFLIX_COVERAGE=ON "$CMAKE_FLAGS"
+          cmake --build ${{ matrix.service }}/build -j
+      - name: Pruebas unitarias
+        run: ctest --test-dir ${{ matrix.service }}/build --output-on-failure
+      - name: Cobertura mínima de 90 % (líneas)
+        working-directory: ${{ matrix.service }}
+        run: |
+          gcovr --root . --object-directory build --filter 'src/' \
+            --exclude 'src/main\.cpp' --exclude '.*mongo.*' \
+            --fail-under-line 90 --print-summary
+      - name: Compilar ejecutable de entrega (Release)
+        run: |
+          cmake -S ${{ matrix.service }} -B ${{ matrix.service }}/build-release -DCMAKE_BUILD_TYPE=Release "$CMAKE_FLAGS"
+          cmake --build ${{ matrix.service }}/build-release -j
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.service }}
+          path: ${{ matrix.service }}/build-release/api_*
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: web/dist
+
+  e2e:
+    needs: [cpp, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Dependencias de ejecución
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libmongoc-1.0-0t64 libbson-1.0-0t64
+      - name: Caché de mongocxx (biblioteca de ejecución)
+        uses: actions/cache@v4
+        with:
+          path: /opt/mongocxx
+          key: mongocxx-${{ hashFiles('scripts/install-mongocxx.sh') }}
+      - name: Descargar ejecutables compilados
+        uses: actions/download-artifact@v4
+        with:
+          path: bin
+      - name: Preparar binarios
+        run: chmod +x bin/*/api_*
+      - name: Compilar web
+        run: npm ci && npm run build
+        working-directory: web
+      - name: Instalar Playwright
+        run: npm ci
+        working-directory: e2e
+      - name: Pruebas funcionales (Playwright)
+        working-directory: e2e
+        env:
+          USERS_BIN: ${{ github.workspace }}/bin/api-usuarios/api_usuarios
+          METADATA_BIN: ${{ github.workspace }}/bin/api-metadata/api_metadata
+          STREAMING_BIN: ${{ github.workspace }}/bin/api-streaming/api_streaming
+          LD_LIBRARY_PATH: /opt/mongocxx/lib
+        run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: e2e/playwright-report

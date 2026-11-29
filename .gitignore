@@ -1,0 +1,10 @@
+build/
+build-release/
+node_modules/
+dist/
+data/
+media/
+*.upload
+build-mongo/
+playwright-report/
+test-results/
