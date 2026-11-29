@@ -61,7 +61,7 @@ streaming 96,9 %. La prueba contra MongoDB real solo corre si existe `MONGO_URI`
 | CI | Pipeline escrito; **no ejecutado en GitHub** |
 
 ## v2.0
-Rama `v2.0` (tag `v2.0`). Detalle, decisiones y método de medición en [`docs/v2-guia.md`](docs/v2-guia.md).
+Rama `version-2.0` (tag `v2.0`). Detalle, decisiones y método de medición en [`docs/v2-guia.md`](docs/v2-guia.md).
 ```bash
 ops/cluster.sh up && python3 ops/failover_test.py && ops/cluster.sh down   # redundancia con caída de instancias
 k6 run -e SAMPLE=load-tests/muestra.mp4 load-tests/limits.js               # pruebas de carga

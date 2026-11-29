@@ -1,6 +1,6 @@
 # Guía de la v2.0
 
-Qué cambió respecto a la v1.0 (tag `v1.0`), cómo reproducirlo y cómo medirlo. La rama `v2.0` conserva un commit por
+Qué cambió respecto a la v1.0 (tag `v1.0`), cómo reproducirlo y cómo medirlo. La rama `version-2.0` conserva un commit por
 cambio para poder comparar cualquier optimización con su commit anterior.
 
 ## 1. Eliminación de puntos únicos de falla
@@ -36,7 +36,7 @@ carga continua (≈600 peticiones), y el registro y el login siguieron funcionan
 
 ## 2. Mejoras de rendimiento
 
-Cada una es un commit (`git log --oneline v1.0..v2.0`). Para medir "antes" y "después" compile ambos commits
+Cada una es un commit (`git log --oneline v1.0..version-2.0`). Para medir "antes" y "después" compile ambos commits
 (`git worktree add /tmp/antes <commit-previo>`) y ejecute el mismo escenario de k6.
 
 | # | Cambio | Dónde | Se espera que mejore |
