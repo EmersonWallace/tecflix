@@ -1,6 +1,8 @@
 #include "streaming_routes.hpp"
 
 #include <fstream>
+#include <sstream>
+#include <vector>
 
 namespace tecflix::streaming {
 
@@ -15,6 +17,15 @@ std::string contentTypeFor(const std::filesystem::path& file) {
     if (extension == ".m4s") return "video/iso.segment";
     if (extension == ".mp4") return "video/mp4";
     return "application/octet-stream";
+}
+
+/// Validador de caché barato: tamaño + fecha de modificación (los segmentos DASH no cambian una vez escritos).
+std::string etagFor(const std::filesystem::path& file, std::uintmax_t size) {
+    std::error_code ignored;
+    const auto modified = std::filesystem::last_write_time(file, ignored).time_since_epoch().count();
+    std::ostringstream etag;
+    etag << '"' << std::hex << size << '-' << modified << '"';
+    return etag.str();
 }
 
 }  // namespace
@@ -81,10 +92,33 @@ void StreamingRoutes::stream(const httplib::Request& req, httplib::Response& res
     if (!access || !access->canView) return InstrumentedServer::error(res, 404, "video not found");
 
     const auto file = transcoder_.directoryFor(videoId) / fileName;
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return InstrumentedServer::error(res, 404, "file not found");
-    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    res.set_content(std::move(content), contentTypeFor(file));
+    std::error_code error;
+    const auto size = std::filesystem::file_size(file, error);
+    if (error) return InstrumentedServer::error(res, 404, "file not found");
+
+    // El manifest se revalida siempre (barato gracias al 304); los segmentos son inmutables y se guardan una hora.
+    const std::string etag = etagFor(file, size);
+    res.set_header("ETag", etag);
+    res.set_header("Cache-Control", file.extension() == ".mpd" ? "private, max-age=0, must-revalidate"
+                                                                : "private, max-age=3600, immutable");
+    if (req.get_header_value("If-None-Match") == etag) {
+        res.status = 304;
+        return;
+    }
+
+    // El archivo se envía por bloques: la memoria usada no depende del tamaño del segmento.
+    auto input = std::make_shared<std::ifstream>(file, std::ios::binary);
+    res.set_content_provider(size, contentTypeFor(file),
+                             [input](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+                                 constexpr std::size_t kChunk = 64 * 1024;
+                                 std::vector<char> buffer(std::min(length, kChunk));
+                                 input->clear();
+                                 input->seekg(static_cast<std::streamoff>(offset));
+                                 input->read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+                                 const auto read = static_cast<std::size_t>(input->gcount());
+                                 if (read == 0) return false;
+                                 return sink.write(buffer.data(), read);
+                             });
 }
 
 void StreamingRoutes::deleteFiles(const httplib::Request& req, httplib::Response& res) {

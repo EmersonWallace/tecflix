@@ -93,7 +93,22 @@ TEST_CASE("subida, transcodificación y reproducción de extremo a extremo") {
     CHECK(manifest->status == 200);
     CHECK(manifest->get_header_value("Content-Type") == "application/dash+xml");
     CHECK(manifest->body.find("<MPD") != std::string::npos);
-    CHECK(f.client->Get(stream + "init-stream0.m4s", f.as(1))->status == 200);
+    CHECK(manifest->get_header_value("Cache-Control").find("must-revalidate") != std::string::npos);
+
+    // Validación condicional: el mismo ETag devuelve 304 sin cuerpo.
+    const auto etag = manifest->get_header_value("ETag");
+    REQUIRE_FALSE(etag.empty());
+    auto conditional = f.as(1);
+    conditional.emplace("If-None-Match", etag);
+    const auto notModified = f.client->Get(stream + "manifest.mpd", conditional);
+    CHECK(notModified->status == 304);
+    CHECK(notModified->body.empty());
+
+    const auto segment = f.client->Get(stream + "init-stream0.m4s", f.as(1));
+    CHECK(segment->status == 200);
+    CHECK(segment->get_header_value("Cache-Control").find("immutable") != std::string::npos);
+    CHECK(segment->body.size() > 100);
+    CHECK(segment->get_header_value("Content-Type") == "video/iso.segment");
     CHECK(f.client->Get(stream + "no-existe.m4s", f.as(1))->status == 404);
     CHECK(f.client->Get(stream + "manifest.mpd")->status == 401);
     CHECK(f.client->Get(stream + "manifest.mpd", f.as(2))->status == 404);  // video privado ajeno
