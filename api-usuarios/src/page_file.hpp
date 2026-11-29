@@ -15,10 +15,17 @@ class PageFile {
 public:
     explicit PageFile(const std::string& path, std::size_t cacheCapacity = 128,
                       common::MetricSink* sink = nullptr);
+    ~PageFile();
+    PageFile(const PageFile&) = delete;
+    PageFile& operator=(const PageFile&) = delete;
 
     Node read(PageId id);
     void write(PageId id, const Node& node);
     PageId allocate();
+
+    /// Vuelca a disco las escrituras pendientes. Las páginas se escriben sin flush individual (escritura diferida)
+    /// y el árbol llama a sync() una sola vez al terminar cada operación.
+    void sync();
 
     PageId root() const { return header_.root; }
     void setRoot(PageId id);
@@ -42,6 +49,8 @@ private:
     void remember(PageId id, const Node& node);
 
     std::fstream file_;
+    bool streamDirty_ = false;
+    bool headerDirty_ = false;
     Header header_{};
     std::size_t capacity_;
     common::NullMetricSink nullSink_;
