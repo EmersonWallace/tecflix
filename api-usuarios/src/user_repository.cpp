@@ -12,7 +12,9 @@ namespace {
 
 std::fstream openDataFile(const std::string& path) {
     if (!std::filesystem::exists(path)) std::ofstream create(path, std::ios::binary);
-    std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+    std::fstream file;
+    file.rdbuf()->pubsetbuf(nullptr, 0);  // sin búfer propio: otras instancias escriben en el mismo archivo
+    file.open(path, std::ios::in | std::ios::out | std::ios::binary);
     if (!file) throw std::runtime_error("no se pudo abrir " + path);
     return file;
 }
