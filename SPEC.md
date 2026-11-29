@@ -86,9 +86,11 @@ Toda clase de dominio recibe un `MetricSink` (no depende del SDK); `Instrumented
 - `author` lo informa el cliente al crear el video; mejorar consultándolo a api-usuarios.
 - `MongoVideoRepository` pendiente de ejecutarse contra un servidor real; Playwright pendiente de ejecutarse en CI.
 
-## 10. Hoja de ruta v2.0 (ideas para el paper)
-- Dos máquinas por API detrás de un balanceador (nginx/HAProxy con health checks); considerar el balanceador mismo como SPOF (keepalived/VIP).
-- Usuarios: un único escritor del árbol B es un SPOF de datos → replicación del archivo o extraer el índice a un servicio con réplica.
-- Videos: almacenamiento compartido (NFS/MinIO) o replicación de `MEDIA_DIR`.
-- MongoDB: replica set de al menos dos nodos más árbitro.
-- Optimizaciones candidatas (medir primero con el dashboard): caché de `AccessGuard`, tamaño de la caché LRU del árbol B, `Cache-Control` en segmentos, transcodificación asíncrona, límite de hilos de FFmpeg, índices Mongo.
+## 10. v2.0 (implementada; detalle en `docs/v2-guia.md`)
+- Dos instancias por API detrás de nginx (`ops/nginx/nginx.conf`, `ops/cluster.sh`). Usuarios comparte datos con `FileLock` +
+  campo `generation` del índice (refresco de caché entre instancias); streaming comparte `MEDIA_DIR`; metadata depende de un
+  MongoDB replica set (`ops/mongo-replica/`).
+- Seis optimizaciones (un commit cada una) y una descartada con datos (escritura diferida del árbol B).
+- Escenarios k6 en `load-tests/`; la medición de límites con 1 vs 2 servidores corresponde al equipo.
+- Pendientes: ejecutar Mongo replica set, medir las optimizaciones 4-6, replicar o proteger el almacenamiento compartido,
+  eliminar el balanceador como punto único (keepalived).

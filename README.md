@@ -59,3 +59,17 @@ streaming 96,9 %. La prueba contra MongoDB real solo corre si existe `MONGO_URI`
 | Web | Compila, typecheck y pruebas unitarias OK; **no se ha ejecutado en un navegador** |
 | Playwright | Escrito y con tipos verificados; **no se pudo ejecutar** (sin navegador en el entorno de desarrollo) |
 | CI | Pipeline escrito; **no ejecutado en GitHub** |
+
+## v2.0
+Rama `v2.0` (tag `v2.0`). Detalle, decisiones y método de medición en [`docs/v2-guia.md`](docs/v2-guia.md).
+```bash
+ops/cluster.sh up && python3 ops/failover_test.py && ops/cluster.sh down   # redundancia con caída de instancias
+k6 run -e SAMPLE=load-tests/muestra.mp4 load-tests/limits.js               # pruebas de carga
+```
+| Área | Estado |
+|---|---|
+| Redundancia usuarios y streaming (2 instancias, nginx) | Implementada; prueba de caída local: 0 peticiones fallidas |
+| Redundancia de metadata (MongoDB replica set) | Configuración escrita en `ops/mongo-replica/`, **nunca ejecutada** |
+| Optimizaciones | 6 implementadas; 3 medidas con una sola corrida, 3 **sin medir** |
+| Pruebas de carga 1 vs 2 servidores | Escenarios k6 escritos; **no ejecutados** (los números deben salir del hardware real) |
+| Paper | **A cargo del equipo** |
