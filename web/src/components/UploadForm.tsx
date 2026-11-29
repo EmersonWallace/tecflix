@@ -29,7 +29,14 @@ export function UploadForm({ user, onUploaded }: Props) {
       formElement.reset();
       onUploaded();
     } catch (e) {
-      setMessage(e instanceof ApiError && e.status === 409 ? 'No hay espacio suficiente en tu cuota.' : (e as Error).message);
+      const status = e instanceof ApiError ? e.status : 0;
+      setMessage(
+        status === 409
+          ? 'No hay espacio suficiente en tu cuota.'
+          : status === 503
+            ? 'El servidor está procesando otros videos. Intenta de nuevo en unos segundos.'
+            : (e as Error).message,
+      );
     } finally {
       setBusy(false);
     }

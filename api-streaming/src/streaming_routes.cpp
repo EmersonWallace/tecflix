@@ -1,5 +1,6 @@
 #include "streaming_routes.hpp"
 
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -30,9 +31,15 @@ std::string etagFor(const std::filesystem::path& file, std::uintmax_t size) {
 
 }  // namespace
 
-StreamingRoutes::StreamingRoutes(Transcoder& transcoder, AccessGuard& guard, const common::TokenSigner& signer,
-                                 std::filesystem::path mediaRoot)
-    : transcoder_(transcoder), guard_(guard), signer_(signer), mediaRoot_(std::move(mediaRoot)) {}
+StreamingRoutes::StreamingRoutes(Transcoder& transcoder, AccessGuard& guard, TranscodeLimiter& limiter,
+                                 const common::TokenSigner& signer, std::filesystem::path mediaRoot,
+                                 common::MetricSink& sink)
+    : transcoder_(transcoder),
+      guard_(guard),
+      limiter_(limiter),
+      sink_(sink),
+      signer_(signer),
+      mediaRoot_(std::move(mediaRoot)) {}
 
 void StreamingRoutes::install(InstrumentedServer& server) & {
     server.postStream(R"(/videos/([0-9a-f]{32})/upload)",
@@ -59,6 +66,17 @@ void StreamingRoutes::upload(const httplib::Request& req, httplib::Response& res
     const std::string videoId = req.matches[1];
     const auto access = guard_.check(videoId, caller->userId, caller->token);
     if (!access || access->ownerId != caller->userId) return InstrumentedServer::error(res, 404, "video not found");
+
+    // Se pide el cupo ANTES de recibir el cuerpo: si el servidor está saturado se rechaza sin gastar disco ni red.
+    const auto waitStart = std::chrono::steady_clock::now();
+    const auto permit = limiter_.acquire();
+    if (!permit) {
+        sink_.count("transcode.rejected");
+        res.set_header("Retry-After", "10");
+        return InstrumentedServer::error(res, 503, "server busy transcoding, retry later");
+    }
+    const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - waitStart;
+    sink_.observe("transcode.queue_wait.seconds", waited.count());
 
     const auto source = mediaRoot_ / (videoId + ".upload");
     {

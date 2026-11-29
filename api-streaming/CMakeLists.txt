@@ -11,6 +11,7 @@ add_library(streaming_core
   src/ladder_planner.cpp
   src/ffmpeg_arguments.cpp
   src/process_runner.cpp
+  src/transcode_limiter.cpp
   src/transcoder.cpp
   src/connection_pool.cpp
   src/access_guard.cpp
@@ -23,7 +24,7 @@ add_executable(api_streaming src/main.cpp)
 target_link_libraries(api_streaming PRIVATE streaming_core)
 
 enable_testing()
-add_executable(streaming_tests tests/streaming_test.cpp tests/routes_test.cpp)
+add_executable(streaming_tests tests/streaming_test.cpp tests/routes_test.cpp tests/transcode_limiter_test.cpp)
 target_link_libraries(streaming_tests PRIVATE streaming_core Catch2::Catch2WithMain)
 add_test(NAME streaming_tests COMMAND streaming_tests)
 

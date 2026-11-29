@@ -16,8 +16,9 @@ int main() {
     tecflix::common::TokenSigner signer(envOr("TOKEN_SECRET", "dev-secret-change-me"), std::chrono::hours(12));
     AccessGuard guard(envOr("METADATA_URL", "http://localhost:8082"), std::chrono::seconds(ttl), telemetry);
     Transcoder transcoder(mediaRoot, &telemetry);
+    TranscodeLimiter limiter(std::stoul(envOr("MAX_TRANSCODES", "2")), std::stoul(envOr("MAX_TRANSCODE_QUEUE", "4")));
     tecflix::common::InstrumentedServer server(telemetry);
-    StreamingRoutes routes(transcoder, guard, signer, mediaRoot);  // debe vivir mientras el servidor atiende
+    StreamingRoutes routes(transcoder, guard, limiter, signer, mediaRoot, telemetry);  // debe vivir mientras el servidor atiende
     routes.install(server);
 
     std::cout << "api-streaming escuchando en :" << port << std::endl;

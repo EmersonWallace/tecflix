@@ -5,14 +5,16 @@
 #include "access_guard.hpp"
 #include "tecflix/common/instrumented_server.hpp"
 #include "tecflix/common/token_signer.hpp"
+#include "transcode_limiter.hpp"
 #include "transcoder.hpp"
 
 namespace tecflix::streaming {
 
 class StreamingRoutes {
 public:
-    StreamingRoutes(Transcoder& transcoder, AccessGuard& guard, const common::TokenSigner& signer,
-                    std::filesystem::path mediaRoot);
+    StreamingRoutes(Transcoder& transcoder, AccessGuard& guard, TranscodeLimiter& limiter,
+                    const common::TokenSigner& signer, std::filesystem::path mediaRoot,
+                    common::MetricSink& sink);
     // Calificador &: los handlers capturan this, así que instalar sobre un temporal no compila.
     void install(common::InstrumentedServer& server) &;
 
@@ -29,6 +31,8 @@ private:
 
     Transcoder& transcoder_;
     AccessGuard& guard_;
+    TranscodeLimiter& limiter_;
+    common::MetricSink& sink_;
     const common::TokenSigner& signer_;
     std::filesystem::path mediaRoot_;
 };
