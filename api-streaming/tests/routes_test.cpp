@@ -133,3 +133,13 @@ TEST_CASE("si metadata no responde, no se concede acceso ni se memoriza el fallo
     CHECK_FALSE(guard.check(kVideoId, 1, "token").has_value());
     CHECK(guard.cacheHits() == 0);
 }
+
+TEST_CASE("las consultas a metadata reutilizan la conexión persistente") {
+    FakeMetadata metadata;
+    common::Telemetry telemetry("test", "");
+    AccessGuard guard(metadata.running->url(), std::chrono::seconds(0), telemetry);  // sin caché: cada llamada consulta
+    const std::string token = metadata.signer.issue(1);
+    for (int i = 0; i < 4; ++i) REQUIRE(guard.check(kVideoId, 1, token).has_value());
+    CHECK(metadata.calls == 4);
+    CHECK(telemetry.renderPrometheus().find("tecflix_access_connection_reused_total{service=\"test\"} 3") != std::string::npos);
+}

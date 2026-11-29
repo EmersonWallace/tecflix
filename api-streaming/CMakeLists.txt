@@ -12,6 +12,7 @@ add_library(streaming_core
   src/ffmpeg_arguments.cpp
   src/process_runner.cpp
   src/transcoder.cpp
+  src/connection_pool.cpp
   src/access_guard.cpp
   src/streaming_routes.cpp)
 target_include_directories(streaming_core PUBLIC src)

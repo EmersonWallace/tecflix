@@ -6,6 +6,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "connection_pool.hpp"
 #include "tecflix/common/telemetry.hpp"
 
 namespace tecflix::streaming {
@@ -31,7 +32,7 @@ private:
         std::chrono::steady_clock::time_point expires;
     };
 
-    std::string baseUrl_;
+    ConnectionPool connections_;
     std::chrono::seconds ttl_;
     common::Telemetry& telemetry_;
     std::mutex mutex_;
