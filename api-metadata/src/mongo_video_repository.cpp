@@ -85,13 +85,14 @@ VideoPage MongoVideoRepository::list(const ListQuery& query) {
 
     const json filter = {{"$or", json::array({json{{"visibility", "public"}}, json{{"ownerId", query.viewerId}}})}};
     mongocxx::options::find options;
-    options.sort(toBson({{sortKey(query.sortBy), query.ascending ? 1 : -1}}).view());
+    options.sort(toBson({{sortKey(query.sortBy), query.ascending ? 1 : -1}}));  // por valor: el driver lo usa después
     options.skip(static_cast<std::int64_t>((query.page - 1) * query.pageSize));
     options.limit(static_cast<std::int64_t>(query.pageSize));
 
     VideoPage page;
-    page.total = static_cast<std::size_t>(videos.count_documents(toBson(filter).view()));
-    for (const auto& doc : videos.find(toBson(filter).view(), options)) {
+    const auto filterDoc = toBson(filter);  // vive hasta el final de la función
+    page.total = static_cast<std::size_t>(videos.count_documents(filterDoc.view()));
+    for (const auto& doc : videos.find(filterDoc.view(), options)) {
         page.items.push_back(videoFromJson(documentToJson(doc)));
     }
     return page;
