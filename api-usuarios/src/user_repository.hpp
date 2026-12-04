@@ -6,6 +6,7 @@
 #include <string>
 
 #include "btree.hpp"
+#include "file_lock.hpp"
 #include "tecflix/common/metric_sink.hpp"
 #include "user_record.hpp"
 
@@ -39,6 +40,17 @@ public:
     static std::uint64_t emailKey(const std::string& normalizedEmail);
 
 private:
+    /// Sección crítica: exclusión entre hilos (mutex) y entre procesos (flock), con los índices
+    /// refrescados desde el disco por si otra instancia escribió antes.
+    class Section {
+    public:
+        Section(UserRepository& repository, FileLock::Mode mode);
+
+    private:
+        std::lock_guard<std::mutex> mutex_;
+        FileLock::Guard file_;
+    };
+
     UserRecord readRecord(std::uint64_t offset);
     void writeRecord(std::uint64_t offset, const UserRecord& record);
     static std::uint64_t offsetOf(std::uint64_t id) { return (id - 1) * sizeof(UserRecord); }
@@ -46,6 +58,7 @@ private:
     std::optional<std::uint64_t> findEmailOffset(const std::string& email);
 
     std::mutex mutex_;
+    FileLock fileLock_;
     std::fstream data_;
     BTree idIndex_;
     BTree emailIndex_;

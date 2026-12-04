@@ -8,3 +8,5 @@ media/
 build-mongo/
 playwright-report/
 test-results/
+load-tests/muestra.mp4
+build*/

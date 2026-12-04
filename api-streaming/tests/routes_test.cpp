@@ -7,6 +7,7 @@
 #include "access_guard.hpp"
 #include "process_runner.hpp"
 #include "streaming_routes.hpp"
+#include "transcode_limiter.hpp"
 #include "tecflix/common/test_server.hpp"
 
 using nlohmann::json;
@@ -42,7 +43,7 @@ struct Fixture {
           transcoder((std::filesystem::remove_all(root), root), &telemetry),
           guard(metadata.running->url(), cacheTtl, telemetry),
           server(telemetry),
-          routes(transcoder, guard, signer, root) {
+          routes(transcoder, guard, limiter, signer, root, telemetry) {
         routes.install(server);
         running = std::make_unique<common::RunningServer>(server);
         client = std::make_unique<httplib::Client>("127.0.0.1", running->port());
@@ -63,6 +64,7 @@ struct Fixture {
     std::filesystem::path root;
     Transcoder transcoder;
     AccessGuard guard;
+    TranscodeLimiter limiter{1, 0};
     common::TokenSigner signer{"secreto", std::chrono::seconds(60)};
     common::InstrumentedServer server;
     StreamingRoutes routes;
@@ -93,7 +95,22 @@ TEST_CASE("subida, transcodificación y reproducción de extremo a extremo") {
     CHECK(manifest->status == 200);
     CHECK(manifest->get_header_value("Content-Type") == "application/dash+xml");
     CHECK(manifest->body.find("<MPD") != std::string::npos);
-    CHECK(f.client->Get(stream + "init-stream0.m4s", f.as(1))->status == 200);
+    CHECK(manifest->get_header_value("Cache-Control").find("must-revalidate") != std::string::npos);
+
+    // Validación condicional: el mismo ETag devuelve 304 sin cuerpo.
+    const auto etag = manifest->get_header_value("ETag");
+    REQUIRE_FALSE(etag.empty());
+    auto conditional = f.as(1);
+    conditional.emplace("If-None-Match", etag);
+    const auto notModified = f.client->Get(stream + "manifest.mpd", conditional);
+    CHECK(notModified->status == 304);
+    CHECK(notModified->body.empty());
+
+    const auto segment = f.client->Get(stream + "init-stream0.m4s", f.as(1));
+    CHECK(segment->status == 200);
+    CHECK(segment->get_header_value("Cache-Control").find("immutable") != std::string::npos);
+    CHECK(segment->body.size() > 100);
+    CHECK(segment->get_header_value("Content-Type") == "video/iso.segment");
     CHECK(f.client->Get(stream + "no-existe.m4s", f.as(1))->status == 404);
     CHECK(f.client->Get(stream + "manifest.mpd")->status == 401);
     CHECK(f.client->Get(stream + "manifest.mpd", f.as(2))->status == 404);  // video privado ajeno
@@ -132,4 +149,27 @@ TEST_CASE("si metadata no responde, no se concede acceso ni se memoriza el fallo
     CHECK_FALSE(guard.check(kVideoId, 1, "token").has_value());
     CHECK_FALSE(guard.check(kVideoId, 1, "token").has_value());
     CHECK(guard.cacheHits() == 0);
+}
+
+TEST_CASE("las consultas a metadata reutilizan la conexión persistente") {
+    FakeMetadata metadata;
+    common::Telemetry telemetry("test", "");
+    AccessGuard guard(metadata.running->url(), std::chrono::seconds(0), telemetry);  // sin caché: cada llamada consulta
+    const std::string token = metadata.signer.issue(1);
+    for (int i = 0; i < 4; ++i) REQUIRE(guard.check(kVideoId, 1, token).has_value());
+    CHECK(metadata.calls == 4);
+    CHECK(telemetry.renderPrometheus().find("tecflix_access_connection_reused_total{service=\"test\"} 3") != std::string::npos);
+}
+
+TEST_CASE("con la cola de transcodificación llena, la subida se rechaza con 503 sin consumir recursos") {
+    Fixture f("busy");  // límite: 1 transcodificación y ninguna en espera
+    const auto occupied = f.limiter.acquire();
+    REQUIRE(occupied.has_value());
+
+    const std::string base = std::string("/videos/") + kVideoId;
+    const auto res = f.client->Post(base + "/upload", f.as(1), "datos", "application/octet-stream");
+    CHECK(res->status == 503);
+    CHECK(res->get_header_value("Retry-After") == "10");
+    CHECK_FALSE(std::filesystem::exists(f.root / (std::string(kVideoId) + ".upload")));
+    CHECK(f.telemetry.renderPrometheus().find("tecflix_transcode_rejected_total") != std::string::npos);
 }

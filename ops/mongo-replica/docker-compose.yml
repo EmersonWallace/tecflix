@@ -1,0 +1,17 @@
+# Replica set de MongoDB de 3 nodos para la v2.0 (SIN PROBAR: no se pudo ejecutar Docker en el entorno de desarrollo).
+# Cada nodo vive en el mismo host solo para desarrollo; en producción van en máquinas distintas.
+#   docker compose -f ops/mongo-replica/docker-compose.yml up -d
+#   export MONGO_URI="mongodb://localhost:27017,localhost:27018,localhost:27019/?replicaSet=rs0"
+# Con dos máquinas de aplicación, 2 nodos de datos + 1 árbitro (o un tercer nodo) son el mínimo para tolerar la
+# caída de un nodo: con solo 2 nodos votantes, al caerse uno el otro no alcanza mayoría y queda en solo lectura.
+services:
+  mongo1: { image: "mongo:7", command: "mongod --replSet rs0 --bind_ip_all --port 27017", ports: ["27017:27017"] }
+  mongo2: { image: "mongo:7", command: "mongod --replSet rs0 --bind_ip_all --port 27018", ports: ["27018:27018"] }
+  mongo3: { image: "mongo:7", command: "mongod --replSet rs0 --bind_ip_all --port 27019", ports: ["27019:27019"] }
+  init:
+    image: "mongo:7"
+    depends_on: [mongo1, mongo2, mongo3]
+    restart: "no"
+    entrypoint: >
+      mongosh --host mongo1:27017 --eval
+      "rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'},{_id:1,host:'localhost:27018'},{_id:2,host:'localhost:27019'}]})"

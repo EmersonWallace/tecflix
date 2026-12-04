@@ -11,12 +11,12 @@ using tecflix::common::envOr;
 int main() {
     const auto port = std::stoi(envOr("PORT", "8081"));
     const auto quota = std::stoull(envOr("QUOTA_BYTES", "2147483648"));  // 2 GiB
-    const auto indexCache = std::stoul(envOr("INDEX_CACHE_PAGES", "128"));
+    const auto indexCache = std::stoul(envOr("INDEX_CACHE_PAGES", "4096"));
 
     tecflix::common::Telemetry telemetry("api-usuarios", envOr("OTEL_EXPORTER_OTLP_ENDPOINT", ""));
     tecflix::users::UserRepository repository(envOr("DATA_DIR", "./data"), quota, &telemetry, indexCache);
     tecflix::common::TokenSigner signer(envOr("TOKEN_SECRET", "dev-secret-change-me"), std::chrono::hours(12));
-    tecflix::common::InstrumentedServer server(telemetry);
+    tecflix::common::InstrumentedServer server(telemetry, std::stoul(envOr("HTTP_THREADS", "64")));
     tecflix::users::UsersRoutes routes(repository, signer);  // debe vivir mientras el servidor atiende
     routes.install(server);
 

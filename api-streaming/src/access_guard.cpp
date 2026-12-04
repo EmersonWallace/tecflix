@@ -7,7 +7,7 @@
 namespace tecflix::streaming {
 
 AccessGuard::AccessGuard(std::string metadataBaseUrl, std::chrono::seconds cacheTtl, common::Telemetry& telemetry)
-    : baseUrl_(std::move(metadataBaseUrl)), ttl_(cacheTtl), telemetry_(telemetry) {}
+    : connections_(std::move(metadataBaseUrl), telemetry), ttl_(cacheTtl), telemetry_(telemetry) {}
 
 std::optional<VideoAccess> AccessGuard::check(const std::string& videoId, std::uint64_t userId,
                                               const std::string& token) {
@@ -25,12 +25,9 @@ std::optional<VideoAccess> AccessGuard::check(const std::string& videoId, std::u
 
     telemetry_.count("access.cache.miss");
     std::optional<VideoAccess> access;
-    httplib::Client client(baseUrl_);
-    client.set_connection_timeout(2);
-    client.set_read_timeout(5);
     httplib::Headers headers = {{"Authorization", "Bearer " + token}};
     telemetry_.injectContext(headers);  // la llamada a metadata queda dentro de la misma traza
-    const auto response = client.Get("/videos/" + videoId, headers);
+    const auto response = connections_.get("/videos/" + videoId, headers);
     if (response && response->status == 200) {
         const auto body = nlohmann::json::parse(response->body, nullptr, false);
         if (!body.is_discarded()) access = VideoAccess{body.value("ownerId", std::uint64_t{0}), true};

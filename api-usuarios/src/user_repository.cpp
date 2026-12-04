@@ -12,7 +12,9 @@ namespace {
 
 std::fstream openDataFile(const std::string& path) {
     if (!std::filesystem::exists(path)) std::ofstream create(path, std::ios::binary);
-    std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+    std::fstream file;
+    file.rdbuf()->pubsetbuf(nullptr, 0);  // sin búfer propio: otras instancias escriben en el mismo archivo
+    file.open(path, std::ios::in | std::ios::out | std::ios::binary);
     if (!file) throw std::runtime_error("no se pudo abrir " + path);
     return file;
 }
@@ -21,11 +23,18 @@ std::fstream openDataFile(const std::string& path) {
 
 UserRepository::UserRepository(const std::string& directory, std::uint64_t quotaBytes, common::MetricSink* sink,
                                std::size_t indexCacheCapacity)
-    : data_((std::filesystem::create_directories(directory), openDataFile(directory + "/users.dat"))),
+    : fileLock_((std::filesystem::create_directories(directory), directory + "/users.lock")),
+      data_(openDataFile(directory + "/users.dat")),
       idIndex_(directory + "/users.id.idx", indexCacheCapacity, sink),
       emailIndex_(directory + "/users.email.idx", indexCacheCapacity, sink),
       quotaBytes_(quotaBytes),
       sink_(sink != nullptr ? sink : &nullSink_) {}
+
+UserRepository::Section::Section(UserRepository& repository, FileLock::Mode mode)
+    : mutex_(repository.mutex_), file_(repository.fileLock_.acquire(mode)) {
+    repository.idIndex_.refresh();
+    repository.emailIndex_.refresh();
+}
 
 std::string UserRepository::normalizeEmail(const std::string& email) {
     std::string out = email;
@@ -76,8 +85,13 @@ std::optional<std::uint64_t> UserRepository::findEmailOffset(const std::string& 
 
 std::optional<UserRecord> UserRepository::create(const std::string& rawEmail, const std::string& name,
                                                  const std::string& password) {
-    std::lock_guard<std::mutex> lock(mutex_);
     const std::string email = normalizeEmail(rawEmail);
+    // PBKDF2 es lo más caro de un registro (decenas de ms). Se calcula ANTES de tomar el lock para no
+    // bloquear lecturas y otros registros mientras tanto; si el correo resulta duplicado se descarta.
+    const Salt salt = PasswordHasher::randomSalt();
+    const Hash hash = PasswordHasher::derive(password, salt);
+
+    Section section(*this, FileLock::Mode::Exclusive);
 
     std::uint64_t key = emailKey(email);
     while (auto offset = emailIndex_.find(key)) {
@@ -94,8 +108,8 @@ std::optional<UserRecord> UserRepository::create(const std::string& rawEmail, co
     record.quotaBytes = quotaBytes_;
     UserRecord::assign(record.email, email);
     UserRecord::assign(record.name, name);
-    record.salt = PasswordHasher::randomSalt();
-    record.hash = PasswordHasher::derive(password, record.salt);
+    record.salt = salt;
+    record.hash = hash;
 
     const std::uint64_t offset = offsetOf(record.id);
     writeRecord(offset, record);
@@ -105,7 +119,7 @@ std::optional<UserRecord> UserRepository::create(const std::string& rawEmail, co
 }
 
 std::optional<UserRecord> UserRepository::findById(std::uint64_t id) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Shared);
     const auto offset = idIndex_.find(id);
     if (!offset) return std::nullopt;
     UserRecord record = readRecord(*offset);
@@ -114,7 +128,7 @@ std::optional<UserRecord> UserRepository::findById(std::uint64_t id) {
 }
 
 std::optional<UserRecord> UserRepository::findByEmail(const std::string& rawEmail) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Shared);
     const auto offset = findEmailOffset(normalizeEmail(rawEmail));
     if (!offset) return std::nullopt;
     return readRecord(*offset);
@@ -133,22 +147,28 @@ std::optional<UserRecord> UserRepository::authenticate(const std::string& email,
 
 std::optional<UserRecord> UserRepository::updateProfile(std::uint64_t id, const std::optional<std::string>& name,
                                                         const std::optional<std::string>& password) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Salt salt{};
+    Hash hash{};
+    if (password) {  // mismo criterio: la derivación costosa ocurre fuera del lock
+        salt = PasswordHasher::randomSalt();
+        hash = PasswordHasher::derive(*password, salt);
+    }
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return std::nullopt;
     UserRecord record = readRecord(*offset);
     if (record.deleted) return std::nullopt;
     if (name) UserRecord::assign(record.name, *name);
     if (password) {
-        record.salt = PasswordHasher::randomSalt();
-        record.hash = PasswordHasher::derive(*password, record.salt);
+        record.salt = salt;
+        record.hash = hash;
     }
     writeRecord(*offset, record);
     return record;
 }
 
 bool UserRepository::remove(std::uint64_t id) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return false;
     UserRecord record = readRecord(*offset);
@@ -159,7 +179,7 @@ bool UserRepository::remove(std::uint64_t id) {
 }
 
 std::optional<bool> UserRepository::reserveStorage(std::uint64_t id, std::uint64_t bytes) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return std::nullopt;
     UserRecord record = readRecord(*offset);
@@ -171,7 +191,7 @@ std::optional<bool> UserRepository::reserveStorage(std::uint64_t id, std::uint64
 }
 
 bool UserRepository::releaseStorage(std::uint64_t id, std::uint64_t bytes) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    Section section(*this, FileLock::Mode::Exclusive);
     const auto offset = idIndex_.find(id);
     if (!offset) return false;
     UserRecord record = readRecord(*offset);
